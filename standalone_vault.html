@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Vault - 單檔免安裝密碼本</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- CryptoJS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+  <!-- React & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+  <!-- Babel -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+
+
+  <style>
+    body {
+      background-color: #f1f5f9;
+      color: #334155;
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      background-image: radial-gradient(circle at top right, #e2e8f0, #f8fafc);
+    }
+
+    .glass-card {
+      background: rgba(255, 255, 255, 0.8);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 0.75rem 1rem;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      border-radius: 0.5rem;
+      color: #1e293b;
+      transition: all 0.2s;
+    }
+
+    .form-input:focus {
+      outline: none;
+      border-color: #6366f1;
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+    }
+
+    button.btn-primary {
+      background: #6366f1;
+      color: white;
+      border: none;
+      padding: 0.75rem 1.5rem;
+      border-radius: 0.5rem;
+      font-weight: 500;
+      transition: background 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      width: 100%;
+    }
+
+    button.btn-primary:hover {
+      background: #4f46e5;
+    }
+
+    button.btn-primary:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .fade-in {
+      animation: fadeIn 0.4s ease forwards;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // ==========================================
+    // 設定區塊
+    // 請填入您部署好的 Google Apps Script 網址
+    // ==========================================
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxAMTqQVUWx4qJqGAdDsuWM9oghRVaI3lriWi6A5t3o1eZc564GzI-lXPAV0YaKQDbQjA/exec';
+
+    const CATEGORIES = ['FB', 'IG', 'Threads(翠)', '銀行帳號', 'Gmail', '蝦皮', '自訂'];
+
+    const ICONS = {
+      'lock': '🔒',
+      'unlock': '🔓',
+      'shield': '🛡️',
+      'plus': '➕',
+      'trash-2': '🗑️',
+      'eye': '👁️',
+      'eye-off': '🙈',
+      'copy': '📋',
+      'arrow-left': '⬅️'
+    };
+    
+    // Icon components using text emojis to prevent React DOM mismatch
+    const Icon = ({ name, className = "" }) => (
+      <span className={className} style={{ fontSize: '1.2em', lineHeight: 1 }}>{ICONS[name] || ''}</span>
+    );
+
+    function App() {
+      const [masterKey, setMasterKey] = useState('');
+      const [isLocked, setIsLocked] = useState(true);
+      const [keyInput, setKeyInput] = useState('');
+      const [errorMsg, setErrorMsg] = useState('');
+
+      const [items, setItems] = useState([]);
+      const [loading, setLoading] = useState(false);
+      const [showAddForm, setShowAddForm] = useState(false);
+      const [revealedIds, setRevealedIds] = useState(new Set());
+
+      const [formData, setFormData] = useState({ category: '', customCategory: '', account: '', password: '', note: '' });
+
+      const generatePassword = () => {
+        const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+";
+        let pwd = "";
+        for (let i = 0; i < 16; i++) {
+          pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        setFormData(prev => ({ ...prev, password: pwd }));
+      };
+
+      const generateAccount = () => {
+        const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let acc = "user_";
+        for (let i = 0; i < 8; i++) {
+          acc += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        setFormData(prev => ({ ...prev, account: acc }));
+      };
+
+      // API helpers
+      const fetchItems = async () => {
+        if (!API_URL.includes('/s/')) return [];
+        const res = await fetch(`${API_URL}?action=getItems`);
+        return await res.json();
+      }
+
+      const apiAdd = async (data) => {
+        const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'addItem', encryptedData: data }) });
+        return await res.json();
+      }
+
+      const apiDelete = async (id) => {
+        const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'deleteItem', id }) });
+        return await res.json();
+      }
+
+      // Crypto helpers
+      const encrypt = (obj, key) => CryptoJS.AES.encrypt(JSON.stringify(obj), key).toString();
+      const decrypt = (str, key) => {
+        try {
+          const bytes = CryptoJS.AES.decrypt(str, key);
+          const dec = bytes.toString(CryptoJS.enc.Utf8);
+          return dec ? JSON.parse(dec) : null;
+        } catch (e) { return null; }
+      }
+
+      const handleUnlock = async (e) => {
+        e.preventDefault();
+        if (!keyInput.trim()) return;
+        setLoading(true); setErrorMsg('');
+        try {
+          if (!API_URL.includes('/s/')) throw new Error("請先在程式碼中填入 API_URL！");
+          const rawData = await fetchItems();
+          if (rawData.length === 0) {
+            setMasterKey(keyInput); setIsLocked(false);
+            return;
+          }
+          const testDec = decrypt(rawData[0].encryptedData, keyInput);
+          if (!testDec) throw new Error('主密碼錯誤！解密失敗。');
+
+          const decItems = rawData.map(item => ({ ...item, data: decrypt(item.encryptedData, keyInput) })).filter(i => i.data);
+          setItems(decItems);
+          setMasterKey(keyInput);
+          setIsLocked(false);
+          setKeyInput('');
+        } catch (err) {
+          setErrorMsg(err.message);
+        } finally { setLoading(false); }
+      };
+
+      const handleAddSubmit = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        const actualCategory = formData.category === '自訂' ? formData.customCategory : formData.category;
+        const payload = { category: actualCategory, account: formData.account, password: formData.password, note: formData.note };
+        const encStr = encrypt(payload, masterKey);
+
+        const res = await apiAdd(encStr);
+        if (res.success) {
+          setItems([{ id: res.id, createdAt: new Date().toLocaleString(), encryptedData: encStr, data: payload }, ...items]);
+          setShowAddForm(false);
+          setFormData({ category: '', customCategory: '', account: '', password: '', note: '' });
+        } else alert('新增失敗');
+        setLoading(false);
+      }
+
+      const handleDelete = async (id) => {
+        if (!confirm('確定要刪除？')) return;
+        setLoading(true);
+        const res = await apiDelete(id);
+        if (res.success) setItems(items.filter(i => i.id !== id));
+        setLoading(false);
+      }
+
+      if (isLocked) {
+        return (
+          <div className="max-w-md mx-auto mt-20 p-8 rounded-2xl glass-card fade-in text-center">
+            <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-6 text-indigo-600">
+              <Icon name="lock" size={32} />
+            </div>
+            <h1 className="text-2xl font-bold mb-2">My Vault 本地版</h1>
+            <p className="text-slate-500 text-sm mb-6">全資料在瀏覽器端加密，遺失密碼無法找回。</p>
+            {errorMsg && <div className="text-red-500 mb-4 text-sm">{errorMsg}</div>}
+            <form onSubmit={handleUnlock}>
+              <input type="password" placeholder="請輸入主密碼" className="form-input mb-4 text-center"
+                value={keyInput} onChange={e => setKeyInput(e.target.value)} required />
+              <button type="submit" className="btn-primary" disabled={loading}>
+                {loading ? '加解密中...' : '解鎖'} <Icon name="unlock" size={18} />
+              </button>
+            </form>
+          </div>
+        );
+      }
+
+      return (
+        <div className="max-w-3xl mx-auto p-4 md:p-8 fade-in">
+          <div className="flex justify-between items-center mb-8">
+            <h1 className="text-2xl font-bold flex items-center gap-2"><Icon name="shield" className="text-indigo-600" /> My Vault</h1>
+            <button onClick={() => { setIsLocked(true); setMasterKey(''); setItems([]); }} className="text-slate-600 hover:text-slate-800 flex items-center gap-2 text-sm">
+              上鎖 <Icon name="lock" size={16} />
+            </button>
+          </div>
+
+          {!showAddForm ? (
+            <>
+              <button onClick={() => setShowAddForm(true)} className="btn-primary mb-6 w-auto inline-flex px-6">
+                <Icon name="plus" size={18} /> 新增帳號密碼
+              </button>
+              <div className="space-y-4">
+                {items.length === 0 ? <div className="text-center text-slate-500 p-8 glass-card rounded-xl">目前沒有紀錄</div> :
+                  items.map(item => {
+                    const isRev = revealedIds.has(item.id);
+                    return (
+                      <div key={item.id} className="glass-card p-6 rounded-xl relative group transition hover:border-slate-300">
+                        <div className="flex justify-between items-start mb-4">
+                          <div>
+                            <span className="text-xs font-bold text-indigo-600 bg-indigo-100 px-3 py-1 rounded-full">{item.data.category}</span>
+                            <h3 className="text-xl font-semibold mt-2">{item.data.account}</h3>
+                          </div>
+                          <button onClick={() => handleDelete(item.id)} className="text-slate-500 hover:text-red-500 p-2"><Icon name="trash-2" size={16} /></button>
+                        </div>
+                        <div className="bg-slate-100 p-4 rounded-lg flex items-center justify-between">
+                          <code className="tracking-wider">{isRev ? item.data.password : '••••••••••••'}</code>
+                          <div className="flex gap-2">
+                            <button onClick={() => {
+                              const newSet = new Set(revealedIds);
+                              if (newSet.has(item.id)) newSet.delete(item.id); else newSet.add(item.id);
+                              setRevealedIds(newSet);
+                            }} className="text-slate-500 hover:text-slate-800"><Icon name={isRev ? "eye-off" : "eye"} size={18} /></button>
+                            <button onClick={() => { navigator.clipboard.writeText(item.data.password); alert('已複製'); }} className="text-slate-500 hover:text-slate-800"><Icon name="copy" size={18} /></button>
+                          </div>
+                        </div>
+                        {item.data.note && <div className="mt-3 text-sm text-slate-500 border-t border-slate-200 pt-3">{item.data.note}</div>}
+                      </div>
+                    )
+                  })
+                }
+              </div>
+            </>
+          ) : (
+            <div className="glass-card p-6 rounded-xl">
+              <div className="flex items-center gap-4 mb-6">
+                <button onClick={() => setShowAddForm(false)} className="text-slate-500 hover:text-slate-800"><Icon name="arrow-left" /></button>
+                <h2 className="text-xl font-bold">新增紀錄</h2>
+              </div>
+              <form onSubmit={handleAddSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-sm text-slate-500 mb-1">類別</label>
+                  <select className="form-input" value={formData.category} onChange={e => setFormData({ ...formData, category: e.target.value })} required>
+                    <option value="">選擇類別</option>
+                    {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                {formData.category === '自訂' && <div>
+                  <label className="block text-sm text-slate-500 mb-1">自訂名稱</label>
+                  <input type="text" className="form-input" value={formData.customCategory} onChange={e => setFormData({ ...formData, customCategory: e.target.value })} required />
+                </div>}
+                <div>
+                  <div className="flex justify-between items-end mb-1">
+                    <label className="block text-sm text-slate-500">帳號 / 使用者名稱</label>
+                    <button type="button" onClick={generateAccount} className="text-xs text-indigo-600 hover:text-indigo-800 bg-indigo-100 px-2 py-1 rounded">產生帳號</button>
+                  </div>
+                  <input type="text" className="form-input" value={formData.account} onChange={e => setFormData({ ...formData, account: e.target.value })} required />
+                </div>
+                <div>
+                  <div className="flex justify-between items-end mb-1">
+                    <label className="block text-sm text-slate-500">密碼</label>
+                    <button type="button" onClick={generatePassword} className="text-xs text-indigo-600 hover:text-indigo-800 bg-indigo-100 px-2 py-1 rounded">產生強密碼</button>
+                  </div>
+                  <input type="text" className="form-input" value={formData.password} onChange={e => setFormData({ ...formData, password: e.target.value })} required />
+                </div>
+                <div>
+                  <label className="block text-sm text-slate-500 mb-1">備註</label>
+                  <textarea className="form-input" rows="3" value={formData.note} onChange={e => setFormData({ ...formData, note: e.target.value })}></textarea>
+                </div>
+                <button type="submit" disabled={loading} className="btn-primary mt-6">
+                  {loading ? '加儲存中...' : '加密並儲存'}
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+
+</html>
